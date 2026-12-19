@@ -1,120 +1,55 @@
-<!DOCTYPE html>
-<html lang="tl">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Tagalog Edge TTS</title>
-<style>
-  body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 20px; max-width: 600px; margin: auto; }
-  h2 { text-align: center; color: #38bdf8; }
-  textarea, select, input, button { width: 100%; box-sizing: border-box; margin-top: 8px; margin-bottom: 16px; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: white; font-size: 16px; }
-  button { background: #0284c7; border: none; font-weight: bold; cursor: pointer; }
-  button:disabled { background: #475569; }
-  label { font-size: 14px; color: #94a3b8; }
-  audio { width: 100%; margin-top: 10px; }
-  .dl-btn { display: none; text-align: center; background: #16a34a; color: white; padding: 12px; border-radius: 8px; text-decoration: none; font-weight: bold; margin-top: 10px; }
-</style>
-</head>
-<body>
-  <h2>Tagalog Edge TTS</h2>
-  <label>I-paste ang Script:</label>
-  <textarea id="text" rows="6" placeholder="I-paste ang imong Tagalog script diri..."></textarea>
-  
-  <label>O Mag-upload og .TXT / .SRT File:</label>
-  <input type="file" id="fileInput" accept=".txt,.srt">
+import re
+import asyncio
+import streamlit as st
+import edge_tts
 
-  <label>Pilia ang Tingog:</label>
-  <select id="voice">
-    <option value="fil-PH-AngeloNeural">Angelo (Lalaki)</option>
-    <option value="fil-PH-BlessicaNeural">Blessica (Babaye)</option>
-  </select>
+st.set_page_config(page_title="Tagalog Edge TTS", page_icon="🎙️")
+st.title("🎙️ Tagalog Edge TTS")
 
-  <label>Kapaspason (Speed): <span id="rateVal">0%</span></label>
-  <input type="range" id="rate" min="-50" max="50" value="0" step="5" oninput="document.getElementById('rateVal').innerText = (this.value >= 0 ? '+' : '') + this.value + '%'">
+def clean_srt(content):
+    content = re.sub(r'\d+\r?\n\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}', '', content)
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    return " ".join(lines)
 
-  <button id="genBtn" onclick="generateTTS()">Generate MP3</button>
-  <div id="status" style="text-align:center; color:#fbbf24; font-size:14px;"></div>
-  <audio id="player" controls style="display:none;"></audio>
-  <a id="dlLink" class="dl-btn" download="tagalog_voiceover.mp3">Download MP3</a>
+text_input = st.text_area("I-paste ang Script:", height=180, placeholder="I-paste ang imong Tagalog script diri...")
+uploaded_file = st.file_uploader("O Mag-upload og .TXT / .SRT File:", type=["txt", "srt"])
 
-<script>
-document.getElementById('fileInput').addEventListener('change', function(e) {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = function(evt) {
-    let content = evt.target.result;
-    if (file.name.toLowerCase().endsWith('.srt')) {
-      content = content.replace(/\d+\r?\n\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}/g, '');
-      content = content.split(/\r?\n/).map(l => l.trim()).filter(Boolean).join(' ');
-    }
-    document.getElementById('text').value = content;
-  };
-  reader.readAsText(file);
-});
+voice_choice = st.selectbox("Pilia ang Tingog:", ["Angelo (Lalaki)", "Blessica (Babaye)"])
+rate = st.slider("Kapaspason (Speed %):", -50, 50, 0, step=5)
+pitch = st.slider("Tono (Pitch Hz):", -20, 20, 0, step=2)
 
-async function generateTTS() {
-  const text = document.getElementById('text').value.trim();
-  if (!text) return alert("Pagbutang una og text!");
-  const voice = document.getElementById('voice').value;
-  const rateNum = parseInt(document.getElementById('rate').value);
-  const rate = (rateNum >= 0 ? '+' : '') + rateNum + '%';
-  
-  const btn = document.getElementById('genBtn');
-  const status = document.getElementById('status');
-  btn.disabled = true;
-  status.innerText = "Nag-generate og audio... Palihug huwat.";
+async def generate_audio(text, voice, rate_str, pitch_str, out_file):
+    communicate = edge_tts.Communicate(text, voice, rate=rate_str, pitch=pitch_str)
+    await communicate.save(out_file)
 
-  try {
-    const reqId = crypto.randomUUID().replace(/-/g, '');
-    const host = ["speech", "platform", "bing", "com"].join(".");
-    const token = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
-    const ws = new WebSocket(`wss://${host}/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${token}&ConnectionId=${reqId}`);
-    
-    let audioChunks = [];
-    ws.onopen = () => {
-      const configMsg = `Content-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}`;
-      ws.send(configMsg);
+if st.button("Generate MP3", type="primary", use_container_width=True):
+    final_text = ""
+    if uploaded_file is not None:
+        raw = uploaded_file.read().decode("utf-8", errors="ignore")
+        final_text = clean_srt(raw) if uploaded_file.name.lower().endswith(".srt") else raw
+    elif text_input.strip():
+        final_text = text_input.strip()
 
-      const escapedText = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      const ns = ["http://www", "w3", "org/2001/10/synthesis"].join(".");
-      const ssml = `<speak version='1.0' xmlns='${ns}' xml:lang='fil-PH'><voice name='${voice}'><prosody rate='${rate}'>${escapedText}</prosody></voice></speak>`;
-      const ssmlMsg = `X-RequestId:${reqId}\r\nContent-Type:application/ssml+xml\r\nPath:ssml\r\n\r\n${ssml}`;
-      ws.send(ssmlMsg);
-    };
-
-    ws.onmessage = async (event) => {
-      if (typeof event.data === 'string') {
-        if (event.data.includes('Path:turn.end')) ws.close();
-      } else {
-        const buf = await event.data.arrayBuffer();
-        const view = new DataView(buf);
-        const headerLen = view.getUint16(0);
-        audioChunks.push(buf.slice(2 + headerLen));
-      }
-    };
-
-    ws.onclose = () => {
-      if (audioChunks.length > 0) {
-        const blob = new Blob(audioChunks, { type: 'audio/mp3' });
-        const url = URL.createObjectURL(blob);
-        const player = document.getElementById('player');
-        const dl = document.getElementById('dlLink');
-        player.src = url;
-        player.style.display = 'block';
-        dl.href = url;
-        dl.style.display = 'block';
-        status.innerText = "Human na!";
-      } else {
-        status.innerText = "Gibabagan sa Microsoft ang direct browser connection. Suwayi ang Streamlit Cloud o Google Colab.";
-      }
-      btn.disabled = false;
-    };
-  } catch (err) {
-    status.innerText = "Error: " + err.message;
-    btn.disabled = false;
-  }
-}
-</script>
-</body>
-</html>
+    if not final_text:
+        st.warning("Pagbutang una og text o pag-upload og file!")
+    else:
+        with st.spinner("Nag-generate og audio... Palihug huwat."):
+            voice_id = "fil-PH-AngeloNeural" if "Angelo" in voice_choice else "fil-PH-BlessicaNeural"
+            rate_str = f"{rate:+d}%"
+            pitch_str = f"{pitch:+d}Hz"
+            output_path = "tagalog_voiceover.mp3"
+            
+            asyncio.run(generate_audio(final_text, voice_id, rate_str, pitch_str, output_path))
+            
+            with open(output_path, "rb") as f:
+                audio_bytes = f.read()
+            
+            st.success("Human na!")
+            st.audio(audio_bytes, format="audio/mp3")
+            st.download_button(
+                label="⬇️ Download MP3",
+                data=audio_bytes,
+                file_name="tagalog_voiceover.mp3",
+                mime="audio/mp3",
+                use_container_width=True
+            )
